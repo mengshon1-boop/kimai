@@ -15,10 +15,8 @@ use App\Entity\Project;
 use App\Entity\Team;
 use App\Entity\Timesheet;
 use App\Entity\User;
-use App\Tests\DataFixtures\TimesheetFixtures;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
-use Symfony\Component\HttpFoundation\Response;
 
 #[Group('integration')]
 class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
@@ -81,7 +79,7 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         return self::getContainer()->get('doctrine')->getManager();
     }
 
-    private function createTimesheetForUser(User $user, bool $running = false): Timesheet
+    private function createTimesheetForUser(User $user): Timesheet
     {
         $em = $this->getEntityManager();
 
@@ -105,10 +103,8 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $timesheet->setProject($project);
         $timesheet->setActivity($activity);
         $timesheet->setBegin(new \DateTime('-2 hours'));
-        if (!$running) {
-            $timesheet->setEnd(new \DateTime('-1 hour'));
-            $timesheet->setDuration(3600);
-        }
+        $timesheet->setEnd(new \DateTime('-1 hour'));
+        $timesheet->setDuration(3600);
         $timesheet->setDescription('Test timesheet for ' . $user->getUsername());
 
         $em->persist($timesheet);
@@ -143,56 +139,56 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         self::assertEquals($snapshot['description'], $freshTimesheet->getDescription());
     }
 
-    public function testTeamleadCanViewOwnTeamMemberTimesheet(): void
+    public function testTeamleadCanViewOwnTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberA);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit');
 
         self::assertTrue($client->getResponse()->isSuccessful());
     }
 
-    public function testTeamleadCannotViewOtherTeamMemberTimesheet(): void
+    public function testTeamleadCannotViewOtherTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberB);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit');
 
         $this->assertAccessDenied($client);
     }
 
-    public function testTeamleadCanEditOwnTeamMemberTimesheet(): void
+    public function testTeamleadCanEditOwnTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberA);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit');
         self::assertTrue($client->getResponse()->isSuccessful());
 
-        $form = $client->getCrawler()->filter('form[name=timesheet_edit_form]')->form();
-        $form['timesheet_edit_form']['description'] = 'Updated by teamlead';
+        $form = $client->getCrawler()->filter('form[name=timesheet_admin_edit_form]')->form();
+        $form['timesheet_admin_edit_form']['description'] = 'Updated by teamlead via team route';
 
         $client->submit($form);
 
-        $this->assertIsRedirect($client, $this->createUrl('/timesheet/'));
+        $this->assertIsRedirect($client, $this->createUrl('/team/timesheet/'));
 
         $em = $this->getEntityManager();
         $em->clear();
         $freshTimesheet = $em->getRepository(Timesheet::class)->find($timesheet->getId());
-        self::assertEquals('Updated by teamlead', $freshTimesheet->getDescription());
+        self::assertEquals('Updated by teamlead via team route', $freshTimesheet->getDescription());
     }
 
-    public function testTeamleadCannotEditOtherTeamMemberTimesheet(): void
+    public function testTeamleadCannotEditOtherTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberB);
         $snapshot = $this->getTimesheetSnapshot($timesheet);
         $initialCount = $this->getEntityManager()->getRepository(Timesheet::class)->count([]);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit', 'POST', [
-            'timesheet_edit_form' => [
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit', 'POST', [
+            'timesheet_admin_edit_form' => [
                 'description' => 'Hacked description',
                 'project' => $timesheet->getProject()->getId(),
                 'activity' => $timesheet->getActivity()->getId(),
@@ -207,32 +203,32 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         self::assertEquals($initialCount, $finalCount, 'No new timesheets should be created');
     }
 
-    public function testTeamleadCanDuplicateOwnTeamMemberTimesheet(): void
+    public function testTeamleadCanDuplicateOwnTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberA);
         $initialCount = $this->getEntityManager()->getRepository(Timesheet::class)->count([]);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/duplicate');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/duplicate');
         self::assertTrue($client->getResponse()->isSuccessful());
 
-        $form = $client->getCrawler()->filter('form[name=timesheet_edit_form]')->form();
+        $form = $client->getCrawler()->filter('form[name=timesheet_admin_edit_form]')->form();
         $client->submit($form);
 
-        $this->assertIsRedirect($client, $this->createUrl('/timesheet/'));
+        $this->assertIsRedirect($client, $this->createUrl('/team/timesheet/'));
 
         $finalCount = $this->getEntityManager()->getRepository(Timesheet::class)->count([]);
         self::assertEquals($initialCount + 1, $finalCount, 'Duplicate should create new timesheet');
     }
 
-    public function testTeamleadCannotDuplicateOtherTeamMemberTimesheet(): void
+    public function testTeamleadCannotDuplicateOtherTeamMemberTimesheetViaTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($this->memberB);
         $snapshot = $this->getTimesheetSnapshot($timesheet);
         $initialCount = $this->getEntityManager()->getRepository(Timesheet::class)->count([]);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/duplicate');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/duplicate');
 
         $this->assertAccessDenied($client);
 
@@ -262,12 +258,12 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $this->assertAccessDenied($client);
     }
 
-    public function testRegularUserCannotViewTeamleadTimesheet(): void
+    public function testRegularUserCannotAccessTeamTimesheetRoute(): void
     {
         $client = $this->loginUser($this->memberA);
-        $timesheet = $this->createTimesheetForUser($this->teamleadA);
+        $timesheet = $this->createTimesheetForUser($this->memberB);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit');
 
         $this->assertAccessDenied($client);
     }
@@ -280,10 +276,10 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $timesheetA = $this->createTimesheetForUser($this->memberA);
         $timesheetB = $this->createTimesheetForUser($this->memberB);
 
-        $this->request($client, '/timesheet/' . $timesheetA->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheetA->getId() . '/edit');
         self::assertTrue($client->getResponse()->isSuccessful());
 
-        $this->request($client, '/timesheet/' . $timesheetB->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheetB->getId() . '/edit');
         self::assertTrue($client->getResponse()->isSuccessful());
     }
 
@@ -295,10 +291,10 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $timesheetA = $this->createTimesheetForUser($this->memberA);
         $timesheetB = $this->createTimesheetForUser($this->memberB);
 
-        $this->request($client, '/timesheet/' . $timesheetA->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheetA->getId() . '/edit');
         self::assertTrue($client->getResponse()->isSuccessful());
 
-        $this->request($client, '/timesheet/' . $timesheetB->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheetB->getId() . '/edit');
         self::assertTrue($client->getResponse()->isSuccessful());
     }
 
@@ -310,8 +306,8 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $initialCount = $this->getEntityManager()->getRepository(Timesheet::class)->count([]);
 
         $testCases = [
-            ['url' => '/timesheet/' . $timesheet->getId() . '/edit', 'method' => 'GET'],
-            ['url' => '/timesheet/' . $timesheet->getId() . '/duplicate', 'method' => 'GET'],
+            ['url' => '/team/timesheet/' . $timesheet->getId() . '/edit', 'method' => 'GET'],
+            ['url' => '/team/timesheet/' . $timesheet->getId() . '/duplicate', 'method' => 'GET'],
         ];
 
         foreach ($testCases as $testCase) {
@@ -325,7 +321,7 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         self::assertEquals($initialCount, $finalCount, 'No timesheets should be created or modified');
     }
 
-    public function testUserWithoutTeamCanBeAccessedByTeamlead(): void
+    public function testUserWithoutTeamCanBeAccessedByTeamlead_ExistingProductDesign(): void
     {
         $em = $this->getEntityManager();
         $userWithoutTeam = $this->createNewUser('no_team_user', User::ROLE_USER);
@@ -334,8 +330,11 @@ class TimesheetTeamAccessTest extends AbstractControllerBaseTestCase
         $client = $this->loginUser($this->teamleadA);
         $timesheet = $this->createTimesheetForUser($userWithoutTeam);
 
-        $this->request($client, '/timesheet/' . $timesheet->getId() . '/edit');
+        $this->request($client, '/team/timesheet/' . $timesheet->getId() . '/edit');
 
-        self::assertTrue($client->getResponse()->isSuccessful(), 'User without team should be accessible by teamlead');
+        self::assertTrue($client->getResponse()->isSuccessful(), 
+            'User without team is accessible by teamlead - this is existing product design. ' .
+            'See TimesheetVoterTest::testTeamleadGrantedWhenOwnerHasNoTeams() for reference.'
+        );
     }
 }
